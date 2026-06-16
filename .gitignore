@@ -1,0 +1,14 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Generated PDF figures (the PNGs are committed as reference output)
+fig2.pdf
+fig3.pdf
+
+# OS / editor cruft
+.DS_Store
+.ipynb_checkpoints/
