@@ -1,101 +1,84 @@
-# WITS: Whittle-Index Telemetry Scheduling
+# WITS: Fixed-Reset Whittle-Index Telemetry Scheduling
 
-Reference implementation for the IEEE *Wireless Communications Letters* paper
+Reference implementation for the manuscript
 
-> **A Whittle-Index Approach to Value-of-Information Telemetry Scheduling for
-> ISAC-Enabled UAV Swarms**
+> **Whittle-Index Telemetry Scheduling for Remote Estimation in ISAC-Enabled
+> UAV Swarms**
+>
 > Jiaqi Lin, Shi Yan, Shenhu Zhang, and Mugen Peng.
 
-A swarm of `K` UAVs remotely estimates heterogeneous 3-D constant-velocity
-targets at a fusion center (FC) over a **shared uplink that delivers at most `N`
-of `K` reports per slot**. We cast scheduling as a **restless multi-armed bandit**
-(RMAB): each stream is an arm whose state is the FC's predicted error covariance,
-and the action is whether to report. We schedule by a **closed-form Whittle index**
+Each UAV continuously runs a steady-state local Kalman filter. When scheduled,
+it reports its current local estimate, so the fusion-center covariance resets to
+the stream-specific local posterior covariance. With the sensing configuration
+fixed over a scheduling epoch, the remote covariance is therefore an exact
+function of the zero-based report age `a`.
 
-```
-W_k(a_k) = a_k * h_k(a_k + 1) - sum_{j=1..a_k} h_k(j)          (eq. (12))
-```
+For the position-error sequence `c_k(a)`, the implemented Whittle index is
 
-where `a_k` is the age (slots since the last report) and `h_k(j)` is the predicted
-position error `j` slots after a report. The index ranks streams by the **urgency**
-of their growing uncertainty (age *and* maneuverability), and the ISAC sensing
-power is **water-filled** across streams (`r_k = kappa/(p_k g_k)`, eq. (3)).
-
-This single script is the **exact source of Figures 2 and 3** in the paper.
-
-## Key findings reproduced
-
-* In the **scarce regime** (`N=1`), WITS is **within ~8% of an RMAB lower bound**
-  and dominates every baseline.
-* The myopic **Greedy-VoI** index is **far from optimal** there (**~73% above the
-  bound**): it fixates on the fastest target and **starves slowly-varying streams**.
-* A **Lyapunov** (drift-plus-penalty) dual scheduler avoids starvation but is
-  rigidly fair, hence suboptimal.
-* **ISAC sensing-power water-filling** adds a further **~14%** in the
-  measurement-limited regime.
-
-## Requirements
-
-```
-python >= 3.8
-numpy
-matplotlib
+```text
+W_k(a) = (a + 1) c_k(a + 1) - sum_{j=0}^a c_k(j).
 ```
 
-Install with `pip install -r requirements.txt`.
+The scheduler reports the `N` streams with the largest indices in each slot.
+Sensing power and geometry determine each local steady-state covariance, but
+they are not reallocated in response to the same-slot scheduling decision.
 
-## Reproduce the figures
+## Reproduce
 
 ```bash
+pip install -r requirements.txt
 python sim_telemetry.py
 ```
 
-This writes `fig2.{pdf,png}` and `fig3.{pdf,png}` and prints every number quoted
-in Section IV. All experiments use `numpy.random.default_rng` with **fixed seeds**,
-so the figures and reported values are reproducible across runs and machines.
+The script uses seed `20260823` and writes:
 
-| Output | Paper element | Content |
-| --- | --- | --- |
-| `fig2.pdf` (a) | Fig. 2(a) | Tracking RMSE vs per-slot cap `N`, with the RMAB lower bound |
-| `fig2.pdf` (b) | Fig. 2(b) | Optimality gap (% above the bound): WITS vs Greedy-VoI vs Lyapunov |
-| `fig2.pdf` (c) | Fig. 2(c) | Robustness: RMSE vs number of agile targets |
-| `fig3.pdf` (a) | Fig. 3(a) | ISAC sensing-power allocation: equal vs water-filling |
-| `fig3.pdf` (b) | Fig. 3(b) | The closed-form Whittle index `W_k(a)` vs age (slow vs agile) |
+| Output | Content |
+| --- | --- |
+| `fig2.pdf`, `fig2.png` | RMSE versus report cap, the model-matched RMAB bound gap, and target heterogeneity |
+| `fig3.pdf`, `fig3.png` | Exact capped-MDP comparison, Whittle-index growth with age, and online scalability |
+| `simulation_results.json` | All plotted and manuscript-reported numerical values |
 
-The script also computes the **RMAB Lagrangian-dual lower bound** (a valid lower
-bound on any feasible policy, by weak duality) used to certify near-optimality.
+The default experiment averages 100 paired sensing deployments. It also solves
+a `K=3`, `N=1`, `13^3=2197`-state average-cost MDP by a Bellman linear program
+and cross-checks the resulting policy by deterministic cycle simulation. It
+also benchmarks online decision latency for `K=6,10,20,50,100,200,500,1000`.
+An acknowledged packet-loss stress test uses success probabilities
+`1.0,0.9,0.7,0.5`; it reuses the reliable-delivery index as a heuristic and is
+not an optimality test for random delivery.
 
-## Sample output
+## Main Checks
 
-![Fig. 2: Whittle scheduling under a per-slot cap](fig2.png)
+- At `K=6`, `N=1`, WITS obtains `1.0111 m` position RMSE and a `0.159%`
+  MSE gap to the matching Lagrangian-relaxation lower bound.
+- With two agile targets and `N=2`, WITS obtains `1.0111 m`, versus `1.0744 m`
+  for Greedy-VoI and `1.1507 m` for Max-AoI.
+- In six capped-MDP cases, WITS is optimal in five and has a `0.0434%` MSE gap
+  in the mixed-sensing case.
+- On Python 3.12 with an AMD Ryzen 7 7700, median WITS latency grows from about
+  `5.5 us` at `K=6` to `57.1 us` at `K=1000`.
+- At report-success probability `0.5` and `N=1`, the ACK-driven stress test
+  gives WITS/Greedy-VoI/Max-AoI RMSEs of `1.624/1.680/2.997 m`.
+- The largest observed age is `20`, below the precomputation horizon `120`.
 
-*Fig. 2 — (a) RMSE vs `N` with the RMAB bound; (b) optimality gap (WITS stays a few
-percent above the bound while Greedy-VoI explodes under scarcity); (c) robustness vs
-target heterogeneity.*
+## Requirements
 
-![Fig. 3: ISAC power and the Whittle index](fig3.png)
-
-*Fig. 3 — (a) VoI water-filling beats equal sensing power; (b) the closed-form
-Whittle index grows with age, far faster for an agile target.*
-
-## Baselines
-
-`Periodic` (round-robin), `Max-AoI` (oldest-first), `Greedy-VoI` (per-slot one-step
-VoI), and a `Lyapunov` dual drift-plus-penalty scheduler, all compared against the
-proposed `Whittle` index policy under the same per-slot cap `N`.
+- Python 3.9 or newer
+- NumPy
+- SciPy
+- Matplotlib
 
 ## Citation
 
 ```bibtex
 @article{lin2026wits,
   author  = {Lin, Jiaqi and Yan, Shi and Zhang, Shenhu and Peng, Mugen},
-  title   = {A {Whittle}-Index Approach to Value-of-Information Telemetry
-             Scheduling for {ISAC}-Enabled {UAV} Swarms},
-  journal = {IEEE Wireless Communications Letters},
+  title   = {{Whittle}-Index Telemetry Scheduling for Remote Estimation in
+             {ISAC}-Enabled {UAV} Swarms},
+  note    = {Manuscript},
   year    = {2026}
 }
 ```
 
 ## License
 
-Released under the MIT License (see [`LICENSE`](LICENSE)).
+Released under the MIT License.
